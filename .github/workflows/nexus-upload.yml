@@ -140,5 +140,5 @@ jobs:
           mod_id: ${{ env.MOD_ID }}
           category: main
           allow_mod_manager_download: true
-          primary_mod_manager_download: true
+          primary_mod_manager_download: false
           update_mod_version: true
