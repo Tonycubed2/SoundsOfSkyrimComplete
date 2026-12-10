@@ -1,0 +1,144 @@
+name: Upload to Nexus Mods
+
+# Runs by itself when release/SoundsOfSkyrimComplete.7z changes on main: version from VERSION, changelog
+# from CHANGELOG.txt (one line per change). Manual run (Actions tab -> Run workflow) still works as a fallback.
+# Nothing is built here: it uploads the archive Tony made and checked on his PC.
+# Checks the archive (FOMOD files, both main plugins), posts the changelog, then uploads the archive
+# as a new version of the main file.
+#
+# Needs, in the "nexus" environment (Settings -> Environments -> nexus):
+#   secret   NEXUSMODS_API_KEY  - personal API key from nexusmods.com/settings/api-keys
+#   variable NEXUSMODS_FILE_ID  - "File ID" of the main file (Files tab -> Advanced -> API)
+# Unique Mod ID 7318624280670 (Skyrim SE mod 8286) is the default below.
+
+on:
+  push:
+    branches: [main]
+    paths: [release/SoundsOfSkyrimComplete.7z]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version shown on Nexus (empty: the VERSION file)"
+        required: false
+        default: ""
+      changelog:
+        description: "Changelog text (optional, plain text; use ' | ' to separate lines)"
+        required: false
+        default: ""
+      description:
+        description: "File description on the Files tab (optional; default: the changelog, cut to 250 characters)"
+        required: false
+        default: ""
+      file_id:
+        description: "Nexus File ID of the main file (empty: the NEXUSMODS_FILE_ID variable)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  ARCHIVE: release/SoundsOfSkyrimComplete.7z
+  MOD_ID: "7318624280670"
+
+jobs:
+  upload:
+    runs-on: ubuntu-24.04
+    environment: nexus
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Release settings
+        id: cfg
+        env:
+          IN_VERSION: ${{ inputs.version }}
+          IN_LOG: ${{ inputs.changelog }}
+          IN_FILE: ${{ inputs.file_id }}
+          VAR_FILE: ${{ vars.NEXUSMODS_FILE_ID }}
+        run: |
+          v="$IN_VERSION"; [ -n "$v" ] || v="$(tr -d '\r\n ' < VERSION)"
+          [ -n "$v" ] || { echo "::error::no version (VERSION file empty)"; exit 1; }
+          log="$IN_LOG"; [ -n "$log" ] || { [ -f CHANGELOG.txt ] && log="$(tr -d '\r' < CHANGELOG.txt | sed '/^$/d' | paste -sd'|' - | sed 's/|/ | /g')"; }
+          fid="$IN_FILE"; [ -n "$fid" ] || fid="$VAR_FILE"
+          [ -n "$fid" ] || { echo "::error::No File ID: set variable NEXUSMODS_FILE_ID in the nexus environment"; exit 1; }
+          if [ ${#log} -gt 4900 ]; then echo "::error::Changelog is ${#log} characters; Nexus allows 5000"; exit 1; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "file_id=$fid" >> "$GITHUB_OUTPUT"
+          { echo "changelog<<CL_EOF"; printf '%s\n' "$log"; echo "CL_EOF"; } >> "$GITHUB_OUTPUT"
+          echo "Version $v, file id $fid"
+
+      - name: Check settings
+        env:
+          HAS_KEY: ${{ secrets.NEXUSMODS_API_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" != "true" ]; then echo "::error::Secret NEXUSMODS_API_KEY is missing in the nexus environment"; exit 1; fi
+
+      - name: Check the archive
+        run: |
+          if [ ! -f "$ARCHIVE" ]; then echo "::error::$ARCHIVE is not in the repository"; exit 1; fi
+          command -v 7z >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq p7zip-full; }
+          list=$(7z l -slt "$ARCHIVE" | sed -n 's/^Path = //p' | tr '\\' '/')
+          for f in "fomod/ModuleConfig.xml" "fomod/info.xml" "00 SOS/Full/soundsofskyrimcomplete.esp" "00 SOS/Light/soundsofskyrimcomplete.esp"; do
+            printf '%s\n' "$list" | grep -qxF "$f" || { echo "::error::$f is missing from $ARCHIVE - not uploading"; exit 1; }
+          done
+          # only one installer folder (fomod and FOMOD side by side breaks mod managers)
+          n=$(printf '%s\n' "$list" | cut -d/ -f1 | grep -ix fomod | sort -u | wc -l)
+          [ "$n" = "1" ] || { echo "::error::archive has more than one fomod folder - not uploading"; exit 1; }
+          echo "$(printf '%s\n' "$list" | wc -l) entries, archive OK"
+          cp "$ARCHIVE" SoundsOfSkyrimComplete.7z
+
+      - name: Format changelog
+        id: log
+        if: ${{ steps.cfg.outputs.changelog != '' }}
+        env:
+          TEXT: ${{ steps.cfg.outputs.changelog }}
+        run: |
+          {
+            echo "text<<CHANGELOG_EOF"
+            printf '%s\n' "$TEXT" | sed 's/ | /\n/g'
+            echo "CHANGELOG_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: File description
+        id: desc
+        env:
+          TEXT: ${{ inputs.description || steps.cfg.outputs.changelog }}
+          VERSION: ${{ steps.cfg.outputs.version }}
+        run: |
+          d="$(printf '%s' "$TEXT" | sed 's/ | /; /g')"
+          case "$d" in [Vv]ersion*) ;; *) d="Version $VERSION: $d" ;; esac
+          if [ ${#d} -gt 250 ]; then d="${d:0:246}..."; fi
+          echo "text=$d" >> "$GITHUB_OUTPUT"
+
+      # Changelog goes in BEFORE the file: the upload is what makes Nexus rebuild the Changelogs tab.
+      - name: Post changelog
+        if: ${{ steps.cfg.outputs.changelog != '' }}
+        env:
+          KEY: ${{ secrets.NEXUSMODS_API_KEY }}
+          VERSION: ${{ steps.cfg.outputs.version }}
+          TEXT: ${{ steps.log.outputs.text }}
+        run: |
+          body=$(jq -n --arg v "$VERSION" --arg c "$TEXT" '{version: $v, changelog: $c}')
+          code=$(curl -sS -o resp.json -w '%{http_code}' -X POST \
+            -H "apikey: $KEY" -H "Content-Type: application/json" -H "User-Agent: SoundsOfSkyrim-release" \
+            --data "$body" "https://api.nexusmods.com/v3/mods/$MOD_ID/changelogs")
+          echo "HTTP $code"; cat resp.json; echo
+          if [ "$code" != "201" ]; then echo "::error::Nexus refused the changelog (HTTP $code): $(head -c 300 resp.json)"; exit 1; fi
+
+      - name: Upload to Nexus Mods
+        uses: Nexus-Mods/upload-action@main
+        with:
+          api_key: ${{ secrets.NEXUSMODS_API_KEY }}
+          file_id: ${{ steps.cfg.outputs.file_id }}
+          filename: SoundsOfSkyrimComplete.7z
+          display_name: Sounds of Skyrim Complete SE
+          description: ${{ steps.desc.outputs.text }}
+          version: ${{ steps.cfg.outputs.version }}
+          mod_id: ${{ env.MOD_ID }}
+          category: main
+          allow_mod_manager_download: true
+          primary_mod_manager_download: true
+          update_mod_version: true
