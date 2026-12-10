@@ -8,8 +8,8 @@ name: Upload to Nexus Mods
 #
 # Needs, in the "nexus" environment (Settings -> Environments -> nexus):
 #   secret   NEXUSMODS_API_KEY  - personal API key from nexusmods.com/settings/api-keys
-#   variable NEXUSMODS_FILE_ID  - "File ID" of the main file (Files tab -> Advanced -> API)
-# Unique Mod ID 7318624280670 (Skyrim SE mod 8286) is the default below.
+# File ID 2566342 and Unique Mod ID 7318624280670 (Skyrim SE mod 8286) are set below
+# (Files tab -> Advanced -> API). Any NEXUSMODS_FILE_ID variable is ignored on purpose.
 
 on:
   push:
@@ -30,7 +30,7 @@ on:
         required: false
         default: ""
       file_id:
-        description: "Nexus File ID of the main file (empty: the NEXUSMODS_FILE_ID variable)"
+        description: "Nexus File ID of the main file (empty: 2566342)"
         required: false
         default: ""
 
@@ -40,6 +40,7 @@ permissions:
 env:
   ARCHIVE: release/SoundsOfSkyrimComplete.7z
   MOD_ID: "7318624280670"
+  FILE_ID: "2566342"
 
 jobs:
   upload:
@@ -57,13 +58,11 @@ jobs:
           IN_VERSION: ${{ inputs.version }}
           IN_LOG: ${{ inputs.changelog }}
           IN_FILE: ${{ inputs.file_id }}
-          VAR_FILE: ${{ vars.NEXUSMODS_FILE_ID }}
         run: |
           v="$IN_VERSION"; [ -n "$v" ] || v="$(tr -d '\r\n ' < VERSION)"
           [ -n "$v" ] || { echo "::error::no version (VERSION file empty)"; exit 1; }
           log="$IN_LOG"; [ -n "$log" ] || { [ -f CHANGELOG.txt ] && log="$(tr -d '\r' < CHANGELOG.txt | sed '/^$/d' | paste -sd'|' - | sed 's/|/ | /g')"; }
-          fid="$IN_FILE"; [ -n "$fid" ] || fid="$VAR_FILE"
-          [ -n "$fid" ] || { echo "::error::No File ID: set variable NEXUSMODS_FILE_ID in the nexus environment"; exit 1; }
+          fid="$IN_FILE"; [ -n "$fid" ] || fid="$FILE_ID"
           if [ ${#log} -gt 4900 ]; then echo "::error::Changelog is ${#log} characters; Nexus allows 5000"; exit 1; fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "file_id=$fid" >> "$GITHUB_OUTPUT"
