@@ -1,4 +1,1 @@
-Fixed two misplaced references DynDOLOD reported ("Reference attached to wrong cell"): the rain-on-tent sound marker at the Whiterun Imperial camp sat 1 unit outside its camp cell and is moved back inside it; a stray, unused water current marker stuck at the world origin (0,0,0) is removed.
-Fixed the installer: the archive had two installer folders (fomod and FOMOD), which could stop mod managers from finding the installer and its pictures. Now one folder.
-Fixed the installer greying out patches when the weather or lighting mod was installed but its plugin was unchecked (Azurite II, Obsidian, True Storms, Vivid, ELFX and the combos).
-Fixed picture and folder name case in the installer, and the "Dolmite" typo.
+Fixed bird sounds overlapping inside inns and houses in the wild, like Nightgate Inn. Rooms with more than one window played the same short bird loop from every window at once, so the chirps doubled up as you walked. Now each room plays the bird loop from one window only. Wind, rain and snowstorm sounds still come from every window. Fixed in 32 rooms.
